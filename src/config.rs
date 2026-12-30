@@ -73,14 +73,14 @@ lazy_static::lazy_static! {
     static ref KEY_PAIR: Mutex<Option<KeyPair>> = Default::default();
     static ref USER_DEFAULT_CONFIG: RwLock<(UserDefaultConfig, Instant)> = RwLock::new((UserDefaultConfig::load(), Instant::now()));
     pub static ref NEW_STORED_PEER_CONFIG: Mutex<HashSet<String>> = Default::default();
-    pub static ref DEFAULT_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
+    pub static ref DEFAULT_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(conectela_embutido()[0].clone());
     pub static ref OVERWRITE_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
     pub static ref DEFAULT_DISPLAY_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
     pub static ref OVERWRITE_DISPLAY_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
-    pub static ref DEFAULT_LOCAL_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
+    pub static ref DEFAULT_LOCAL_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(conectela_embutido()[1].clone());
     pub static ref OVERWRITE_LOCAL_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
     pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
-    pub static ref BUILTIN_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
+    pub static ref BUILTIN_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(conectela_embutido()[2].clone());
 }
 
 #[cfg(target_os = "android")]
@@ -105,6 +105,40 @@ lazy_static::lazy_static! {
         ("rustdesk docs home", LINK_DOCS_HOME),
         ("rustdesk docs x11-required", LINK_DOCS_X11_REQUIRED),
         ]);
+}
+
+// Conectela: the server is baked in at build time from the CONECTELA_SERVIDOR and CONECTELA_CHAVE
+// environment variables, so its address stays out of the public source. Without both, nothing changes.
+fn conectela_embutido() -> [HashMap<String, String>; 3] {
+    conectela_padroes(
+        option_env!("CONECTELA_SERVIDOR").unwrap_or_default(),
+        option_env!("CONECTELA_CHAVE").unwrap_or_default(),
+    )
+}
+
+/// Defaults for DEFAULT_SETTINGS, DEFAULT_LOCAL_SETTINGS and BUILTIN_SETTINGS, in this order.
+fn conectela_padroes(servidor: &str, chave: &str) -> [HashMap<String, String>; 3] {
+    if servidor.is_empty() || chave.is_empty() {
+        return Default::default();
+    }
+    let mapa = |itens: &[(&str, &str)]| -> HashMap<String, String> {
+        itens
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    [
+        mapa(&[
+            ("custom-rendezvous-server", servidor),
+            ("key", chave),
+            (keys::OPTION_ALLOW_WEBSOCKET, "Y"),
+            // Only its https prefix matters: it is what makes the websocket use wss
+            ("api-server", format!("https://{servidor}").as_str()),
+        ]),
+        mapa(&[("enable-webrtc", "Y")]),
+        // Our server has no HTTP api: no heartbeat, they would only spend its quota
+        mapa(&[(keys::OPTION_REGISTER_DEVICE, "N")]),
+    ]
 }
 
 const NUM_CHARS: &[char] = &['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
@@ -3585,6 +3619,20 @@ mod tests {
                 ..Default::default()
             })
         );
+    }
+
+    #[test]
+    fn test_conectela_padroes() {
+        for (s, c) in [("", ""), ("a.example", ""), ("", "k")] {
+            assert!(conectela_padroes(s, c).iter().all(|m| m.is_empty()));
+        }
+        let [server, local, builtin] = conectela_padroes("a.example", "k");
+        assert_eq!(server["custom-rendezvous-server"], "a.example");
+        assert_eq!(server["key"], "k");
+        assert_eq!(server["api-server"], "https://a.example");
+        assert_eq!(server[keys::OPTION_ALLOW_WEBSOCKET], "Y");
+        assert_eq!(local["enable-webrtc"], "Y");
+        assert_eq!(builtin[keys::OPTION_REGISTER_DEVICE], "N");
     }
 
     #[test]
